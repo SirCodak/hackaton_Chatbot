@@ -54,6 +54,16 @@ class AppSettings(BaseSettings):
     PAYKU_URL_NOTIFY: str = "https://example.com/payku/notify"
     PAYKU_TIMEZONE: str = "America/Santiago"
 
+    # ── ElevenLabs (HACKATON): voz a texto ─────────────────────────────────────
+    ELEVENLABS_API_KEY: str = ""
+    ELEVENLABS_STT_MODEL: str = "scribe_v2"  # batch: el más barato de ElevenLabs
+    # Texto a voz: "es" = mejor pronunciación; "rapida" = flash (~75 ms al primer audio, mitad de créditos).
+    # Misma voz en ambos para que la marca suene igual: Renata, mujer, español latino neutro, dicción nítida.
+    ELEVENLABS_VOZ_ES: str = "vTh15aXpXCElYDOJnJK0"
+    ELEVENLABS_MODELO_ES: str = "eleven_multilingual_v2"
+    ELEVENLABS_VOZ_RAPIDA: str = "vTh15aXpXCElYDOJnJK0"
+    ELEVENLABS_MODELO_RAPIDA: str = "eleven_flash_v2_5"
+
     # ── "Azure SQL" → en HACKATON apuntan a Supabase (Postgres) ────────────────
     # Mismos nombres de variables; usar el session pooler de Supabase (puerto 5432).
     AZURE_SQL_SERVER: Optional[str] = None

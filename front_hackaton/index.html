@@ -38,6 +38,13 @@
   .msg.err { border-color: #fecaca; background: #fff5f5; color: var(--err); }
   .msg .meta { display: block; font-size: 11px; color: var(--muted); margin-top: 4px; }
   .msg a { color: var(--accent); word-break: break-all; }
+  .acc { align-self: flex-start; width: min(340px, 90%); background: var(--card); border: 1px solid var(--accent); border-radius: 12px; padding: 12px; }
+  .acc h4 { margin: 0 0 8px; font-size: 14px; }
+  .acc label { display: flex; flex-direction: column; font-size: 11px; color: var(--muted); gap: 2px; margin-bottom: 6px; }
+  .acc .st { font-size: 12px; margin-top: 6px; color: var(--muted); }
+  .acc.pagado { border-color: #16a34a; } .acc.pagado .st { color: #16a34a; }
+  .acc.rechazado, .acc.expirado, .acc.fallido { border-color: var(--line); opacity: .75; }
+  #mic.rec { background: var(--err); border-color: var(--err); color: #fff; }
   .empty { margin: auto; text-align: center; color: var(--muted); }
   #chips { display: flex; gap: 6px; flex-wrap: wrap; padding: 0 16px 8px; }
   #chips button { font-size: 12px; border-radius: 99px; padding: 4px 10px; background: var(--accent-soft); border-color: transparent; color: var(--accent); }
@@ -90,8 +97,11 @@
     <div id="composer">
       <textarea id="input" placeholder="Escribe y presiona Enter (Shift+Enter = salto de línea)"></textarea>
       <div class="row" style="flex-direction:column;align-items:stretch">
+        <button id="mic" title="Hablar (clic para empezar y terminar)">🎤</button>
         <button class="primary" id="send">Enviar</button>
         <label class="f"><input type="checkbox" id="stream" checked> streaming</label>
+        <label class="f"><input type="checkbox" id="leer"> 🔊 leer</label>
+        <select id="voz" title="Voz"><option value="rapida">rápida</option><option value="es">español</option></select>
       </div>
     </div>
   </section>
@@ -152,7 +162,7 @@ const DEMO = [
 const TOOL_LABEL = {
   saldo_wallet: "Revisando tu saldo", movimientos_wallet: "Revisando tus movimientos",
   resumen_ventas: "Revisando tus ventas", ver_transaccion: "Buscando la transacción",
-  ver_payout: "Buscando el pago", conciliacion: "Revisando tus liquidaciones", crear_link_cobro: "Creando el link de cobro",
+  ver_payout: "Buscando el pago", conciliacion: "Revisando tus liquidaciones", proponer_cobro: "Preparando el cobro",
 };
 
 // ── Config ────────────────────────────────────────────────────────────────
@@ -282,6 +292,8 @@ async function send(text) {
   if (!text) return;
   $("#input").value = "";
   $("#send").disabled = true;
+  voz.parar();   // una pregunta nueva corta la respuesta que se estaba leyendo
+  voz.listo();   // el navegador solo deja sonar audio si se prepara durante un clic/tecla
   addMsg("user", text);
   const bubble = addMsg("ai", "…");
   const body = { message: text, ...identity() };
@@ -290,7 +302,7 @@ async function send(text) {
     if ($("#stream").checked) await streamTo(bubble, body, t0);
     else {
       const r = await call("POST", "/chat/message", body);
-      if (r.ok) setMsg(bubble, r.data.content, `${(r.ms / 1000).toFixed(1)}s`);
+      if (r.ok) { setMsg(bubble, r.data.content, `${(r.ms / 1000).toFixed(1)}s`); hablar(r.data.content); }
       else setMsg(bubble, "⚠ " + errText(r), null, true);
     }
   } finally {
@@ -299,20 +311,23 @@ async function send(text) {
   }
 }
 async function streamTo(bubble, body, t0) {
+  // Con 🔊 se usa /chat/stream-voz: mismos eventos de texto + audio que se va tocando mientras el bot escribe.
+  const conVoz = $("#leer").checked, path = conVoz ? "/chat/stream-voz" : "/chat/stream";
+  if (conVoz) body = { ...body, voz: $("#voz").value };
   let r;
   try {
-    r = await authFetch(api() + "/chat/stream", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    r = await authFetch(api() + path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   } catch (e) {
-    log("POST", "/chat/stream", 0, Math.round(performance.now() - t0));
+    log("POST", path, 0, Math.round(performance.now() - t0));
     return setMsg(bubble, "⚠ " + netMsg(e), null, true);
   }
   if (!r.ok) {
     const txt = await r.text(); let data; try { data = JSON.parse(txt); } catch { data = txt; }
-    log("POST", "/chat/stream", r.status, Math.round(performance.now() - t0));
+    log("POST", path, r.status, Math.round(performance.now() - t0));
     return setMsg(bubble, "⚠ " + errText({ status: r.status, data }), null, true);
   }
   const reader = r.body.getReader(), dec = new TextDecoder();
-  let buf = "", acc = "", failed = false, firstMs = null;
+  let buf = "", acc = "", failed = false, firstMs = null, audioMs = null, vozErr = null;
   for (;;) {
     const { value, done } = await reader.read();
     if (done) break;
@@ -329,15 +344,147 @@ async function streamTo(bubble, body, t0) {
           setMsg(bubble, acc);
         } else if (c.type === "tool") {
           if (!acc) setMsg(bubble, `⏳ ${TOOL_LABEL[c.content] || "Consultando " + c.content}…`);
+        } else if (c.type === "card") {
+          renderCard(c.card);
+        } else if (c.type === "audio") {
+          if (audioMs === null) audioMs = performance.now() - t0;
+          voz.push(c.audio, c.sample_rate);
+        } else if (c.type === "audio_error") {
+          vozErr = c.error;
         } else if (c.type === "error") { failed = true; setMsg(bubble, "⚠ " + c.error, null, true); }
       }
     }
   }
   const ms = Math.round(performance.now() - t0);
-  log("POST", "/chat/stream", r.status, ms);
+  log("POST", path, r.status, ms);
   const first = firstMs === null ? "" : `primera palabra ${(firstMs / 1000).toFixed(1)}s · `;
-  if (!failed) setMsg(bubble, acc || "(respuesta vacía)", `${first}total ${(ms / 1000).toFixed(1)}s · stream`);
+  const sonido = audioMs === null ? "" : `primer audio ${(audioMs / 1000).toFixed(1)}s · `;
+  if (!failed) setMsg(bubble, acc || "(respuesta vacía)", `${first}${sonido}total ${(ms / 1000).toFixed(1)}s · ${conVoz ? "stream + voz" : "stream"}`);
+  if (vozErr) addMsg("ai", "⚠ No se pudo leer en voz alta: " + vozErr);
 }
+// ── Tarjeta de cobro: confirmar / editar / rechazar, y esperar el pago ────
+const ESTADO = {
+  esperando_pago: "⏳ Link creado. Esperando que paguen…", pagado: "✅ Pagado", rechazado: "Cancelado: no se creó nada",
+  expirado: "Expiró: pídelo de nuevo", fallido: "❌ Payku rechazó el pago",
+};
+function renderCard(card) {
+  $("#empty")?.remove();
+  const el = document.createElement("div");
+  $("#msgs").append(el);
+  let poll, tick, left = card.expira_en;
+  const paint = (c) => {
+    card = c;
+    const abierta = c.estado === "propuesta";
+    el.className = "acc " + c.estado;
+    el.innerHTML = `<h4>${esc(c.titulo)}</h4>
+      <label>Monto (CLP)<input type="number" min="1" id="m" value="${c.campos.monto}" ${abierta ? "" : "disabled"}></label>
+      <label>Asunto<input type="text" id="a" value="${esc(c.campos.asunto)}" ${abierta ? "" : "disabled"}></label>
+      ${abierta ? `<div class="row"><button class="primary" id="ok">Confirmar ${esc(c.campos.monto_fmt)}</button><button id="no">Rechazar</button></div>
+        <div class="st" id="exp"></div>` : `<div class="st">${ESTADO[c.estado] || c.estado}${c.url ? ` · <a href="${esc(c.url)}" target="_blank" rel="noopener">link de pago</a>` : ""}</div>`}
+      <div class="st" id="err" style="color:var(--err)"></div>`;
+    clearInterval(tick); clearInterval(poll);
+    if (abierta) {
+      left = c.expira_en;
+      tick = setInterval(() => { const e = el.querySelector("#exp"); if (e) e.textContent = left > 0 ? `Expira en ${left--}s` : "Expiró"; }, 1000);
+      el.querySelector("#ok").onclick = confirmar;
+      el.querySelector("#no").onclick = () => accion("POST", "/rechazar");
+    } else if (c.estado === "esperando_pago") {
+      poll = setInterval(async () => { const r = await call("GET", "/chat/acciones/" + c.id); if (r.ok && r.data.estado !== c.estado) paint(r.data); }, 3000);
+    }
+  };
+  const accion = async (method, suffix, body) => {
+    const r = await call(method, "/chat/acciones/" + card.id + suffix, body);
+    if (r.ok) paint(r.data); else { el.querySelector("#err").textContent = "⚠ " + errText(r); el.querySelectorAll("button").forEach(b => b.disabled = false); }
+    return r.ok;
+  };
+  const confirmar = async () => {
+    const monto = Number(el.querySelector("#m").value), asunto = el.querySelector("#a").value.trim();
+    el.querySelectorAll("button").forEach(b => b.disabled = true);
+    // Si cambió monto o asunto, se guardan antes de confirmar (el servidor ejecuta lo que tiene guardado).
+    if ((monto !== card.campos.monto || asunto !== card.campos.asunto) && !(await accion("PATCH", "", { monto, asunto }))) return;
+    await accion("POST", "/confirmar");
+  };
+  paint(card);
+  $("#msgs").scrollTop = $("#msgs").scrollHeight;
+}
+// ── Reproductor de /chat/stream-voz: PCM 16 bits que llega por pedazos, tocado en orden y sin cortes ──
+const voz = {
+  ctx: null, t: 0, fuentes: new Set(), mp3: null,
+  listo() {
+    this.ctx ??= new AudioContext();
+    if (this.ctx.state === "suspended") this.ctx.resume();
+  },
+  push(b64, rate) {
+    this.listo();
+    const bin = atob(b64), dv = new DataView(new ArrayBuffer(bin.length));
+    for (let i = 0; i < bin.length; i++) dv.setUint8(i, bin.charCodeAt(i));
+    const n = bin.length >> 1, buf = this.ctx.createBuffer(1, n, rate), ch = buf.getChannelData(0);
+    for (let i = 0; i < n; i++) ch[i] = dv.getInt16(i * 2, true) / 32768;  // little-endian → [-1, 1]
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+    src.connect(this.ctx.destination);
+    this.t = Math.max(this.t, this.ctx.currentTime + 0.05);  // cada pedazo parte justo donde termina el anterior
+    src.start(this.t);
+    this.t += buf.duration;
+    this.fuentes.add(src);
+    src.onended = () => this.fuentes.delete(src);
+  },
+  parar() {
+    for (const s of this.fuentes) try { s.stop(); } catch {}
+    this.fuentes.clear();
+    this.t = 0;
+    this.mp3?.pause();
+  },
+};
+
+// Sin streaming (/chat/message) la respuesta llega entera: se lee con /voz/hablar (mp3).
+async function hablar(texto) {
+  if (!$("#leer").checked || !texto) return;
+  voz.parar();
+  const t0 = performance.now();
+  try {
+    const r = await authFetch(api() + "/voz/hablar", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ texto, voz: $("#voz").value }) });
+    log("POST", "/voz/hablar", r.status, Math.round(performance.now() - t0));
+    if (!r.ok) return addMsg("ai", "⚠ No se pudo leer: " + errText({ status: r.status, data: await r.json().catch(() => ({})) }), null);
+    voz.mp3 = new Audio(URL.createObjectURL(await r.blob()));
+    voz.mp3.play();
+  } catch (e) { addMsg("ai", "⚠ " + netMsg(e), null); }
+}
+$("#leer").checked = localStorage.leer === "1";
+$("#voz").value = localStorage.voz || "rapida";
+$("#leer").onchange = () => { localStorage.leer = $("#leer").checked ? "1" : ""; if (!$("#leer").checked) voz.parar(); };
+$("#voz").onchange = () => { localStorage.voz = $("#voz").value; };
+
+// ── Voz: graba con MediaRecorder → /voz/transcribir → manda el texto al chat ──
+let rec = null;
+$("#mic").onclick = async () => {
+  const btn = $("#mic");
+  voz.listo();
+  if (rec) return rec.stop();  // segundo clic: termina de grabar
+  let stream;
+  try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
+  catch { return addMsg("ai", "⚠ No hay permiso para usar el micrófono", null); }
+  const chunks = [];
+  rec = new MediaRecorder(stream);
+  rec.ondataavailable = (e) => chunks.push(e.data);
+  rec.onstop = async () => {
+    stream.getTracks().forEach(t => t.stop());
+    rec = null; btn.classList.remove("rec"); btn.textContent = "⏳"; btn.disabled = true;
+    const fd = new FormData();
+    fd.append("audio", new Blob(chunks, { type: chunks[0]?.type || "audio/webm" }), "voz.webm");
+    const t0 = performance.now();
+    try {
+      const r = await authFetch(api() + "/voz/transcribir", { method: "POST", body: fd });
+      const data = await r.json().catch(() => ({}));
+      log("POST", "/voz/transcribir", r.status, Math.round(performance.now() - t0));
+      if (r.ok && data.texto) send(data.texto);
+      else addMsg("ai", "⚠ " + (r.ok ? "No se entendió el audio" : errText({ status: r.status, data })), null);
+    } catch (e) { addMsg("ai", "⚠ " + netMsg(e), null); }
+    finally { btn.textContent = "🎤"; btn.disabled = false; }
+  };
+  rec.start(); btn.classList.add("rec"); btn.textContent = "⏹";
+};
 $("#send").onclick = () => send($("#input").value);
 $("#input").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send($("#input").value); } });
 for (const q of DEMO) {

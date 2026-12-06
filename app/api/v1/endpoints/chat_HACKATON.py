@@ -2,13 +2,16 @@
 
 /stream emite eventos SSE: start, tool (nombre de la tool en curso), token (texto en vivo), end, error.
 """
+import asyncio
 import json
-from typing import AsyncGenerator, Optional
+from typing import AsyncGenerator, Literal, Optional
 
 from fastapi import APIRouter, HTTPException, status
 from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, Field
 
 from app.api.dependencies_HACKATON import ServiceDep
+from app.services import acciones_HACKATON as acciones, voz_HACKATON
 from app.core.constants import ERROR_MESSAGES, ErrorCode
 from app.schemas.chat import (
     ChatMessage,
@@ -19,6 +22,7 @@ from app.schemas.chat import (
 )
 
 router = APIRouter()
+_SSE_HEADERS = {"Cache-Control": "no-cache", "Connection": "keep-alive", "X-Accel-Buffering": "no"}
 
 _THREAD_DOC = """
 **Estrategia de persistencia (Thread ID):**
@@ -85,15 +89,41 @@ async def stream_message(request: MessageRequest, service: ServiceDep) -> Stream
         except Exception as e:
             yield f"data: {StreamChunk(type='error', error=str(e)).model_dump_json()}\n\n"
 
-    return StreamingResponse(
-        event_generator(),
-        media_type="text/event-stream",
-        headers={
-            "Cache-Control": "no-cache",
-            "Connection": "keep-alive",
-            "X-Accel-Buffering": "no",
-        },
-    )
+    return StreamingResponse(event_generator(), media_type="text/event-stream", headers=_SSE_HEADERS)
+
+
+class MessageVozRequest(MessageRequest):
+    voz: Literal["rapida", "es"] = Field("rapida", description="rapida = suena antes y cuesta la mitad · es = mejor pronunciación")
+
+
+@router.post(
+    "/stream-voz",
+    tags=["chat"],
+    summary="Igual que /stream, pero además habla mientras responde",
+    description=(
+        "Mismos eventos SSE que `/stream` (start, tool, token, card, end, error) **más**:\n"
+        "- `audio`: `{\"type\":\"audio\",\"audio\":\"<base64>\",\"sample_rate\":24000}`: PCM 16 bits mono little-endian, "
+        "llega mientras el bot escribe; reproducir en orden, uno detrás de otro.\n"
+        "- `audio_error`: la voz falló; el texto sigue normal.\n\n"
+        "Usarlo solo si el usuario quiere que le lean la respuesta; si no, `/stream`.\n" + _THREAD_DOC
+    ),
+)
+async def stream_message_voz(request: MessageVozRequest, service: ServiceDep) -> StreamingResponse:
+    async def event_generator() -> AsyncGenerator[str, None]:
+        try:
+            thread_id = await service.resolve_thread_id(
+                thread_id=request.thread_id,
+                thread_name=request.thread_name,
+                user_id=request.user_id,
+            )
+            yield f"data: {StreamChunk(type='start', thread_id=thread_id).model_dump_json()}\n\n"
+            async for ev in voz_HACKATON.con_voz(service.stream_message(request.message, thread_id), request.voz):
+                yield f"data: {json.dumps(ev, ensure_ascii=False)}\n\n"
+            yield f"data: {StreamChunk(type='end', thread_id=thread_id).model_dump_json()}\n\n"
+        except Exception as e:
+            yield f"data: {StreamChunk(type='error', error=str(e)).model_dump_json()}\n\n"
+
+    return StreamingResponse(event_generator(), media_type="text/event-stream", headers=_SSE_HEADERS)
 
 
 @router.get(
@@ -129,3 +159,50 @@ async def get_history(
                 "details": str(e),
             },
         )
+
+
+# ── Tarjetas de acción (cobros que esperan confirmación) ──────────────────────
+
+async def _accion(fn, *args) -> dict:
+    """Corre una función de acciones_HACKATON y convierte {"error", "http_status"} en HTTPException."""
+    r = await asyncio.to_thread(fn, *args)
+    if "error" in r:
+        raise HTTPException(status_code=r.get("http_status", 502), detail={k: v for k, v in r.items() if k != "http_status"})
+    return r
+
+
+class EditarAccion(BaseModel):
+    monto: Optional[int] = Field(None, gt=0, le=99_999_999_999_999, description="Pesos chilenos (CLP), entero.")
+    asunto: Optional[str] = Field(None, min_length=1, max_length=2000)
+
+
+@router.get("/acciones/{id_accion}", tags=["chat"], summary="Estado de una tarjeta",
+            description="Si el cobro ya fue confirmado, consulta a Payku si ya lo pagaron (estado `pagado`).")
+async def ver_accion(id_accion: str) -> dict:
+    return await _accion(acciones.ver, id_accion)
+
+
+@router.patch("/acciones/{id_accion}", tags=["chat"], summary="Editar monto o asunto antes de confirmar")
+async def editar_accion(id_accion: str, body: EditarAccion) -> dict:
+    return await _accion(acciones.editar, id_accion, body.monto, body.asunto)
+
+
+@router.post("/acciones/{id_accion}/confirmar", tags=["chat"], summary="Confirmar: crea el link de cobro en Payku",
+             description="Idempotente: confirmar dos veces devuelve el mismo link.")
+async def confirmar_accion(id_accion: str, service: ServiceDep) -> dict:
+    ya_creado = (await _accion(acciones.ver, id_accion))["estado"] != "propuesta"
+    card = await _accion(acciones.confirmar, id_accion)
+    if not ya_creado and card["estado"] != "propuesta":
+        c = card["campos"]
+        await service.nota_al_agente(
+            acciones.thread_de(id_accion),
+            f"El usuario confirmó el cobro de {c['monto_fmt']} a {c['email']} ({c['asunto']}). "
+            f"Link: {card['url']} · id de transacción: {card['transaccion']}. Está esperando que paguen.")
+    return card
+
+
+@router.post("/acciones/{id_accion}/rechazar", tags=["chat"], summary="Rechazar la propuesta")
+async def rechazar_accion(id_accion: str, service: ServiceDep) -> dict:
+    card = await _accion(acciones.rechazar, id_accion)
+    await service.nota_al_agente(acciones.thread_de(id_accion), "El usuario rechazó la propuesta de cobro: no se creó nada.")
+    return card

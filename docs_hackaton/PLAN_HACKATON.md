@@ -149,3 +149,20 @@ OAuth2 client credentials → JWT HS256 de 1 h (`app/core/security.py`, endpoint
 Protegido todo salvo `/health`, `/auth/token`, `/front/` y `/docs`. Falla cerrado (503) sin `AUTH_*`.
 El front pide token con `client_id`/`client_secret`, lo renueva 60 s antes de vencer y reintenta 1 vez ante 401.
 Check: `python -m tests.test_auth`. Detalle de uso en `README_API.md` → Autenticación.
+
+## 11. Cobros con tarjeta de confirmación
+
+El agente **no** crea cobros: `proponer_cobro` (en `app/services/acciones_HACKATON.py`) guarda una propuesta y el stream SSE emite
+`{"type":"card","card":{…}}`. El link solo se crea cuando el usuario confirma por REST (el LLM no puede):
+
+| Endpoint (`/api/v1/chat`) | Qué hace |
+|---|---|
+| `GET /acciones/{id}` | Estado de la tarjeta; si ya hay link, consulta a Payku y pasa a `pagado` / `fallido` |
+| `PATCH /acciones/{id}` `{monto?, asunto?}` | Edita antes de confirmar (reinicia los 10 min de vida) |
+| `POST /acciones/{id}/confirmar` | `crear_link_cobro` con lo guardado en el servidor. Idempotente |
+| `POST /acciones/{id}/rechazar` | Descarta la propuesta |
+
+Estados: `propuesta → esperando_pago → pagado | fallido`, o `propuesta → rechazado | expirado`.
+Al confirmar o rechazar se deja una nota `[sistema]` en el hilo para que el agente sepa el id del cobro ("¿ya me pagó Juan?").
+Las acciones viven en memoria (se pierden al reiniciar). `crear_link_cobro` sigue en el MCP y en `POST /payku/cobros`, pero no está entre las tools del agente.
+Check: `python -m tests.test_acciones_HACKATON`.

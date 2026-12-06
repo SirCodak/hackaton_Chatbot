@@ -1,75 +1,32 @@
-version: "3.8"
+# Chatbot Payku — HACKATON
+#   docker compose up --build -d
+#   → http://localhost:8000/front/  ·  http://localhost:8000/docs
+#
+# Variables: se leen del mismo .env de siempre (ver .env.example y .env.example_HACKATON):
+# GEMINI_API_KEY, PAYKU_*, AZURE_SQL_* (Supabase), AUTH_*, ELEVENLABS_*. El .env no entra a la imagen.
 
 services:
-  chatbot-api:
+  chatbot-hackaton:
     build:
       context: .
       dockerfile: Dockerfile
-    container_name: sql-chatbot-api
+    image: payku-chatbot-hackaton
+    container_name: payku-chatbot-hackaton
     restart: unless-stopped
+    env_file: .env
+    environment:
+      APP_HOST: 0.0.0.0
+      APP_PORT: 8000
+      APP_RELOAD: "false"
     ports:
       - "${APP_PORT:-8000}:8000"
-    environment:
-      # App Config
-      - APP_HOST=0.0.0.0
-      - APP_PORT=8000
-      - APP_RELOAD=false
-      - LOG_LEVEL=${LOG_LEVEL:-info}
-      
-      # OpenAI / Azure OpenAI
-      - OPENAI_API_KEY=${OPENAI_API_KEY}
-      - AZURE_OPENAI_ENDPOINT=${AZURE_OPENAI_ENDPOINT}
-      - AZURE_OPENAI_DEPLOYMENT_NAME=${AZURE_OPENAI_DEPLOYMENT_NAME}
-      - OPENAI_API_VERSION=${OPENAI_API_VERSION}
-      - REASONING_EFFORT=${REASONING_EFFORT:-low}
-      
-      # LangChain Config
-      - LC_MODEL=${LC_MODEL:-gpt-4.1}
-      - LC_TEMPERATURE=${LC_TEMPERATURE:-0}
-      
-      # Database
-      - DATABASE_URI=${DATABASE_URI}
-      - AZURE_SQL_SERVER=${AZURE_SQL_SERVER}
-      - AZURE_SQL_DATABASE=${AZURE_SQL_DATABASE}
-      - AZURE_SQL_USER=${AZURE_SQL_USER}
-      - AZURE_SQL_PASSWORD=${AZURE_SQL_PASSWORD}
-      - AZURE_SQL_PORT=${AZURE_SQL_PORT:-1433}
-      - AZURE_SQL_SCHEMA=${AZURE_SQL_SCHEMA}
-      - AZURE_SQL_TABLE=${AZURE_SQL_TABLE}
-      
-      # SQL Agent
-      - SQL_AGENT_TOP_K=${SQL_AGENT_TOP_K:-5}
-      
-      # Checkpoints
-      - CHECKPOINT_SCHEMA=${CHECKPOINT_SCHEMA:-PERSISTENCE_IA}
-      - CHECKPOINT_TABLE_NAME=${CHECKPOINT_TABLE_NAME:-CHECKPOINTS}
-      - CHECKPOINT_BLOBS_TABLE_NAME=${CHECKPOINT_BLOBS_TABLE_NAME:-CHECKPOINT_BLOBS}
-      - CHECKPOINT_WRITES_TABLE_NAME=${CHECKPOINT_WRITES_TABLE_NAME:-CHECKPOINT_WRITES}
-      
-      # LangSmith
-      - LANGSMITH_TRACING=${LANGSMITH_TRACING:-false}
-      - LANGSMITH_API_KEY=${LANGSMITH_API_KEY}
-      - LANGSMITH_PROJECT=${LANGSMITH_PROJECT:-sql-chatbot-monitoring}
-      - LANGSMITH_ENDPOINT=${LANGSMITH_ENDPOINT:-https://api.smith.langchain.com}
-    
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8000/"]
+      test: ["CMD", "curl", "--fail", "--silent", "http://localhost:8000/api/v1/health"]
       interval: 30s
       timeout: 10s
-      retries: 5
-      start_period: 120s
-    
-    networks:
-      - chatbot-network
-    
-    # Optional: Resource limits
+      retries: 3
+      start_period: 60s
     deploy:
       resources:
         limits:
           memory: 1G
-        reservations:
-          memory: 512M
-
-networks:
-  chatbot-network:
-    driver: bridge

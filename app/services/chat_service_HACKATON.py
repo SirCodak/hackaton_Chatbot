@@ -9,11 +9,12 @@ Changes from original:
 from __future__ import annotations
 
 import asyncio
+import json
 import uuid
 from datetime import datetime
 from typing import AsyncGenerator, Optional
 
-from langchain.messages import AIMessage, HumanMessage
+from langchain.messages import AIMessage, HumanMessage, ToolMessage
 
 from app.core.constants import ErrorCode
 from app.services.agent.thread_manager_HACKATON import DURABILITY, ThreadManager
@@ -93,6 +94,14 @@ class ChatbotService:
                 stream_mode="messages",
                 durability=DURABILITY,
             ):
+                if isinstance(msg, ToolMessage) and msg.name == "proponer_cobro":
+                    try:  # la tool devolvió {"card": {...}} (o {"error"}): la tarjeta va al front como evento propio
+                        card = json.loads(msg.content).get("card")
+                    except (TypeError, ValueError):
+                        card = None
+                    if card:
+                        yield {"type": "card", "card": card}
+                    continue
                 if meta.get("langgraph_node") != "model" or not isinstance(msg, AIMessage):
                     continue  # ToolMessages y otros nodos no van al usuario
                 for tc in getattr(msg, "tool_call_chunks", None) or msg.tool_calls:
@@ -102,6 +111,20 @@ class ChatbotService:
                     yield {"type": "token", "content": msg.text}
         except Exception as e:
             raise RuntimeError(f"{ErrorCode.AGENT_ERROR}: {str(e)}") from e
+
+    async def nota_al_agente(self, thread_id: str, texto: str) -> None:
+        """Deja una nota en el hilo para que el agente sepa qué pasó con una tarjeta (confirmada, rechazada)."""
+        if not thread_id:
+            return
+        try:
+            await asyncio.to_thread(
+                self.thread_manager.agent_executor.update_state,
+                {"configurable": {"thread_id": thread_id}},
+                {"messages": [AIMessage(content=f"[sistema] {texto}")]},
+                as_node="model",
+            )
+        except Exception as e:  # best-effort: la tarjeta ya quedó resuelta aunque el hilo no se entere
+            print(f"No se pudo avisar al agente: {e}")
 
     async def get_thread_history(self, thread_id: str) -> list:
         def _get_history():
