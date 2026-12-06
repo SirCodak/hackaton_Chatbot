@@ -17,6 +17,7 @@ from typing import AsyncGenerator, Optional
 from langchain.messages import AIMessage, HumanMessage, ToolMessage
 
 from app.core.constants import ErrorCode
+from app.services.agent import sdpay_HACKATON as sdpay
 from app.services.agent.thread_manager_HACKATON import DURABILITY, ThreadManager
 
 
@@ -94,6 +95,14 @@ class ChatbotService:
                 stream_mode="messages",
                 durability=DURABILITY,
             ):
+                if isinstance(msg, ToolMessage) and msg.name in sdpay.TOOLS_COBRO:
+                    try:  # cobro de SD Pay que queda por confirmar en la app: va al front como tarjeta
+                        card = sdpay.tarjeta_cobro(json.loads(msg.content))
+                    except (TypeError, ValueError):
+                        card = None
+                    if card:
+                        yield {"type": "cobro", "cobro": card}
+                    continue
                 if isinstance(msg, ToolMessage) and msg.name == "proponer_cobro":
                     try:  # la tool devolvió {"card": {...}} (o {"error"}): la tarjeta va al front como evento propio
                         card = json.loads(msg.content).get("card")

@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field
 
 from app.api.dependencies_HACKATON import ServiceDep
 from app.services import acciones_HACKATON as acciones, voz_HACKATON
+from app.services.agent import sdpay_HACKATON as sdpay
 from app.core.constants import ERROR_MESSAGES, ErrorCode
 from app.schemas.chat import (
     ChatMessage,
@@ -22,6 +23,11 @@ from app.schemas.chat import (
 )
 
 router = APIRouter()
+
+
+class MessageRequestSD(MessageRequest):
+    """MessageRequest + token temporal de SD Pay (lo manda la app; el agente opera solo la cuenta de ese usuario)."""
+    sdpay_token: Optional[str] = Field(None, max_length=1024, description="Token temporal de SD Pay (sdpt_...)")
 _SSE_HEADERS = {"Cache-Control": "no-cache", "Connection": "keep-alive", "X-Accel-Buffering": "no"}
 
 _THREAD_DOC = """
@@ -47,7 +53,8 @@ _THREAD_DOC = """
     summary="Send a message and get complete response",
     description="Envía un mensaje al asistente Payku y espera la respuesta completa.\n" + _THREAD_DOC,
 )
-async def send_message(request: MessageRequest, service: ServiceDep) -> MessageResponse:
+async def send_message(request: MessageRequestSD, service: ServiceDep) -> MessageResponse:
+    sdpay.usar_token_chat(request.sdpay_token)
     try:
         thread_id = await service.resolve_thread_id(
             thread_id=request.thread_id,
@@ -73,8 +80,9 @@ async def send_message(request: MessageRequest, service: ServiceDep) -> MessageR
     summary="Send a message and get streaming response",
     description="Envía un mensaje y recibe la respuesta en streaming (Server-Sent Events).\n" + _THREAD_DOC,
 )
-async def stream_message(request: MessageRequest, service: ServiceDep) -> StreamingResponse:
+async def stream_message(request: MessageRequestSD, service: ServiceDep) -> StreamingResponse:
     async def event_generator() -> AsyncGenerator[str, None]:
+        sdpay.usar_token_chat(request.sdpay_token)
         try:
             thread_id = await service.resolve_thread_id(
                 thread_id=request.thread_id,
@@ -92,7 +100,7 @@ async def stream_message(request: MessageRequest, service: ServiceDep) -> Stream
     return StreamingResponse(event_generator(), media_type="text/event-stream", headers=_SSE_HEADERS)
 
 
-class MessageVozRequest(MessageRequest):
+class MessageVozRequest(MessageRequestSD):
     voz: Literal["rapida", "es"] = Field("rapida", description="rapida = suena antes y cuesta la mitad · es = mejor pronunciación")
 
 
@@ -110,6 +118,7 @@ class MessageVozRequest(MessageRequest):
 )
 async def stream_message_voz(request: MessageVozRequest, service: ServiceDep) -> StreamingResponse:
     async def event_generator() -> AsyncGenerator[str, None]:
+        sdpay.usar_token_chat(request.sdpay_token)
         try:
             thread_id = await service.resolve_thread_id(
                 thread_id=request.thread_id,

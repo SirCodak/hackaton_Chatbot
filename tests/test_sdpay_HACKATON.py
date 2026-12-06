@@ -47,6 +47,35 @@ def test_todo():
     assert r["http_status"] == 404 and r["error"] == "No existe ese cobro."
 
 
+def test_modo_chat_no_usa_la_llave_del_entorno():
+    import contextvars
+    s._http = httpx.Client(transport=httpx.MockTransport(handler))
+    os.environ.update(SDPAY_API_URL="http://sdpay.test/api/v1", SDPAY_API_KEY="sdp_test")
+
+    def en_chat(token):
+        s.usar_token_chat(token)
+        return s.crear_cobro_sdpay("Clase", 8000)
+
+    # Sin token del chat: no cae a la llave del entorno (sería operar otra cuenta)
+    r = contextvars.copy_context().run(en_chat, "")
+    assert r["http_status"] == 503 and "no está conectado" in r["error"], r
+    # Con token del chat: lo usa
+    r = contextvars.copy_context().run(en_chat, "sdpt_otro")
+    assert llamadas[-1].headers["Authorization"] == "Bearer sdpt_otro"
+    # Fuera del chat (MCP) sigue usando SDPAY_API_KEY
+    s.crear_cobro_sdpay("Clase", 8000)
+    assert llamadas[-1].headers["Authorization"] == "Bearer sdp_test"
+
+
+def test_tarjeta_cobro():
+    t = s.tarjeta_cobro({"id": 3, "estado": "propuesta", "concepto": "Asado", "monto_total_clp": 20000, "url_en_app": "u",
+                         "personas": [{"nombre": "Roberto Muñoz", "monto_clp": 10000, "estado": "pendiente", "es_contacto": True}]})
+    assert t["id"] == 3 and t["personas"][0] == {"nombre": "Roberto Muñoz", "monto_clp": 10000, "es_contacto": True}
+    assert s.tarjeta_cobro({"error": "x"}) is None
+
+
 if __name__ == "__main__":
     test_todo()
+    test_modo_chat_no_usa_la_llave_del_entorno()
+    test_tarjeta_cobro()
     print("OK")

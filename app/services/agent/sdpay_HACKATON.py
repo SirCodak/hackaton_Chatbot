@@ -19,6 +19,7 @@ import base64
 import mimetypes
 import os
 import uuid
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Optional
 
@@ -32,15 +33,29 @@ except ImportError:  # pragma: no cover
     pass
 
 MAX_FOTO_BYTES = 25 * 1024 * 1024
+
+# Token temporal que manda la app SD Pay en cada mensaje del chat (identifica al usuario de esa conversación).
+# None = modo MCP (usa SDPAY_API_KEY del entorno). Un string (aunque sea vacío) = modo chat: nunca usa la llave
+# del entorno, para que un usuario jamás opere la cuenta de otro.
+_token_chat: ContextVar[str | None] = ContextVar("sdpay_token_chat", default=None)
+
+
+def usar_token_chat(token: str | None) -> None:
+    """Lo llama el endpoint del chat antes de correr el agente."""
+    _token_chat.set(token or "")
 _http = httpx.Client(timeout=90)  # el OCR puede tardar
 
 
 def _cfg() -> tuple[str, str]:
-    return os.environ.get("SDPAY_API_URL", "").rstrip("/"), os.environ.get("SDPAY_API_KEY", "").strip()
+    chat = _token_chat.get()
+    key = chat if chat is not None else os.environ.get("SDPAY_API_KEY", "").strip()
+    return os.environ.get("SDPAY_API_URL", "").rstrip("/"), key
 
 
 def _call(method: str, path: str, *, json: dict | None = None, params: dict | None = None) -> dict:
     base, key = _cfg()
+    if _token_chat.get() is not None and not (base and key):
+        return {"error": "Este chat no está conectado a SD Pay: ábrelo desde la app SD Pay.", "http_status": 503}
     if not base or not key:
         return {"error": "Falta configurar SDPAY_API_URL y SDPAY_API_KEY (la llave se crea en SD Pay → Perfil → Conectar asistente).",
                 "http_status": 503}
@@ -68,9 +83,11 @@ def mi_cuenta_sdpay() -> dict:
     return _call("GET", "/yo/")
 
 
-def contactos_sdpay() -> dict:
-    """Lista los contactos guardados en SD Pay (id y nombre). Úsalos en contacto_ids al dividir una boleta."""
-    return _call("GET", "/contactos/")
+def contactos_sdpay(buscar: str = "") -> dict:
+    """Contactos guardados en SD Pay: son la base de a quién se le cobra. Devuelve id, nombre, favorito y si tiene
+    teléfono o correo (no los datos). Úsalo para confirmar a quién se refiere el usuario ("Beto" → "Roberto Muñoz")
+    antes de crear o dividir un cobro. buscar: parte del nombre, opcional."""
+    return _call("GET", "/contactos/", params={"q": buscar} if buscar else None)
 
 
 def escanear_boleta(ruta_imagen: str = "", imagen_base64: str = "", mime: str = "image/jpeg") -> dict:
@@ -95,7 +112,9 @@ def dividir_boleta(items: list[dict], personas: list[str], asignaciones: list[li
                    yo_index: Optional[int] = None, propina_clp: int = 0, propina_modo: str = "ninguna",
                    contacto_ids: Optional[list] = None, lectura: Optional[dict] = None) -> dict:
     """Prepara un cobro dividido a partir de los ítems de escanear_boleta. Queda POR CONFIRMAR en la app.
-    personas: nombres (incluye "Yo" si el dueño de la cuenta también consumió).
+    personas: nombres tal como los dice el usuario (incluye "Yo" si el dueño de la cuenta también consumió).
+      SD Pay los busca en sus contactos y enlaza cada parte al contacto (para mandarle su link). Si un nombre calza
+      con varios contactos, responde un error que lista las opciones: pregúntale al usuario cuál es.
     asignaciones: una lista por ítem, en el mismo orden de items, con los índices de personas que lo consumieron
       (ej. [[0], [1], [0, 1]] = ítem 0 a la persona 0, ítem 1 a la persona 1, ítem 2 compartido).
     yo_index: índice de la persona que es el dueño de la cuenta; su parte no se cobra.
@@ -110,7 +129,9 @@ def dividir_boleta(items: list[dict], personas: list[str], asignaciones: list[li
 def crear_cobro_sdpay(concepto: str, monto_clp: int, personas: Optional[list[str]] = None,
                       minutos_vencimiento: int = 120) -> dict:
     """Prepara un cobro en SD Pay por monto_clp (pesos, entero, mínimo 500). Queda POR CONFIRMAR en la app.
-    Si pasas 2 o más personas, el total se divide en partes iguales entre ellas.
+    Si pasas 2 o más personas, el total se divide en partes iguales entre ellas. Los nombres se buscan en los
+    contactos del usuario y cada parte queda enlazada a su contacto (es_contacto=true). Si un nombre es ambiguo,
+    responde un error con las opciones: pregúntale al usuario cuál es.
     Devuelve url_en_app: la persona debe abrirla y tocar «Confirmar cobro» para que se genere el link de pago."""
     body = {"concepto": concepto, "monto_clp": int(monto_clp), "personas": personas or [],
             "minutos_vencimiento": minutos_vencimiento, "idempotency_key": uuid.uuid4().hex}
@@ -136,3 +157,16 @@ def cancelar_cobro_sdpay(id_cobro: int) -> dict:
 
 FUNCIONES = [mi_cuenta_sdpay, contactos_sdpay, escanear_boleta, dividir_boleta, crear_cobro_sdpay,
              ver_cobros_sdpay, estado_cobro_sdpay, cancelar_cobro_sdpay]
+
+# Agente del chat de la app: sin escanear (la foto la lee la app y manda los ítems) ni cancelar (eso se hace en la app).
+FUNCIONES_AGENTE = [mi_cuenta_sdpay, contactos_sdpay, dividir_boleta, crear_cobro_sdpay, ver_cobros_sdpay, estado_cobro_sdpay]
+TOOLS_COBRO = {"crear_cobro_sdpay", "dividir_boleta"}  # su resultado se muestra como tarjeta "por confirmar"
+
+
+def tarjeta_cobro(resultado: dict) -> dict | None:
+    """Evento para el front cuando el agente dejó un cobro por confirmar."""
+    if not isinstance(resultado, dict) or resultado.get("estado") != "propuesta" or "id" not in resultado:
+        return None
+    return {k: resultado.get(k) for k in ("id", "concepto", "monto_total_clp", "url_en_app")} | {
+        "personas": [{"nombre": p.get("nombre"), "monto_clp": p.get("monto_clp"), "es_contacto": p.get("es_contacto")}
+                     for p in resultado.get("personas") or []]}
