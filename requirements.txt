@@ -1,0 +1,15 @@
+langchain>=1.2.0,<2.0
+langchain-community>=0.3.0,<1.0
+langchain-openai>=0.3.0,<1.0
+langgraph
+langsmith>=0.4.25
+openai>=1.0.0,<2.0
+python-dotenv
+fastapi>=0.109.0
+uvicorn[standard]>=0.27.0
+pydantic>=2.5.0,<3.0
+pydantic-settings>=2.1.0,<3.0
+pymssql>=2.2.0
+sqlalchemy>=2.0.0
+PyJWT>=2.8
+python-multipart

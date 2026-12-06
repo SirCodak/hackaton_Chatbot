@@ -1,0 +1,483 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Payku Chat · HACKATON</title>
+<style>
+  :root {
+    --bg: #f4f5f7; --card: #fff; --line: #e3e5e9; --text: #1d2330; --muted: #6b7280;
+    --accent: #0f766e; --accent-soft: #e6f4f2; --user: #1d2330; --ok: #15803d; --warn: #b45309; --err: #b91c1c;
+    --mono: ui-monospace, SFMono-Regular, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--text); background: var(--bg); height: 100vh; display: flex; flex-direction: column; }
+  header { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; padding: 10px 16px; background: var(--card); border-bottom: 1px solid var(--line); }
+  header h1 { font-size: 15px; margin: 0 8px 0 0; }
+  header h1 small { color: var(--muted); font-weight: 500; }
+  label.f { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; }
+  input, select, textarea, button { font: inherit; }
+  input, select, textarea { border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; background: #fff; color: var(--text); }
+  input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent-soft); border-color: var(--accent); }
+  button { border: 1px solid var(--line); background: #fff; border-radius: 6px; padding: 6px 10px; cursor: pointer; color: var(--text); }
+  button:hover { border-color: var(--accent); }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button:disabled { opacity: .5; cursor: default; }
+  .pill { font-size: 12px; padding: 2px 8px; border-radius: 99px; background: #eee; color: var(--muted); }
+  .pill.ok { background: #dcfce7; color: var(--ok); } .pill.warn { background: #fef3c7; color: var(--warn); } .pill.err { background: #fee2e2; color: var(--err); }
+  .grow { flex: 1; }
+  main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(360px, 1fr); }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+
+  /* Chat */
+  #chat { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--line); }
+  #msgs { flex: 1; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 10px; }
+  .msg { max-width: 80%; padding: 9px 12px; border-radius: 12px; white-space: normal; word-wrap: break-word; }
+  .msg.user { align-self: flex-end; background: var(--user); color: #fff; border-bottom-right-radius: 4px; }
+  .msg.ai { align-self: flex-start; background: var(--card); border: 1px solid var(--line); border-bottom-left-radius: 4px; }
+  .msg.err { border-color: #fecaca; background: #fff5f5; color: var(--err); }
+  .msg .meta { display: block; font-size: 11px; color: var(--muted); margin-top: 4px; }
+  .msg a { color: var(--accent); word-break: break-all; }
+  .empty { margin: auto; text-align: center; color: var(--muted); }
+  #chips { display: flex; gap: 6px; flex-wrap: wrap; padding: 0 16px 8px; }
+  #chips button { font-size: 12px; border-radius: 99px; padding: 4px 10px; background: var(--accent-soft); border-color: transparent; color: var(--accent); }
+  #composer { display: flex; gap: 8px; padding: 10px 16px 14px; background: var(--card); border-top: 1px solid var(--line); align-items: flex-end; }
+  #composer textarea { flex: 1; resize: none; height: 40px; max-height: 140px; }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+
+  /* Panel */
+  #panel { display: flex; flex-direction: column; min-height: 0; background: var(--bg); }
+  .tabs { display: flex; gap: 2px; padding: 8px 12px 0; border-bottom: 1px solid var(--line); background: var(--card); }
+  .tabs button { border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: none; padding: 8px 10px; color: var(--muted); }
+  .tabs button.on { color: var(--text); border-bottom-color: var(--accent); }
+  .pane { flex: 1; overflow-y: auto; padding: 12px; display: none; }
+  .pane.on { display: block; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin-bottom: 10px; }
+  .card h3 { margin: 0 0 2px; font-size: 13px; font-family: var(--mono); }
+  .card p { margin: 0 0 8px; color: var(--muted); font-size: 12px; }
+  .fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 6px; margin-bottom: 8px; }
+  .fields label { display: flex; flex-direction: column; font-size: 11px; color: var(--muted); gap: 2px; }
+  pre { margin: 8px 0 0; padding: 8px; background: #0f172a; color: #e2e8f0; border-radius: 6px; font: 12px/1.4 var(--mono); overflow-x: auto; max-height: 320px; white-space: pre-wrap; word-break: break-word; }
+  pre:empty { display: none; }
+  .status { font-size: 11px; color: var(--muted); margin-left: 6px; }
+  .hint { font-size: 12px; color: var(--muted); background: var(--card); border: 1px dashed var(--line); border-radius: 8px; padding: 8px 10px; margin-bottom: 10px; }
+  .hint code { font-family: var(--mono); color: var(--text); }
+  #log { font: 12px/1.6 var(--mono); }
+  #log div { border-bottom: 1px solid var(--line); padding: 2px 0; }
+  .s2 { color: var(--ok); } .s4, .s5, .s0 { color: var(--err); }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>Payku Chat <small>· HACKATON sandbox</small></h1>
+  <label class="f">API <input id="api" size="24"></label>
+  <label class="f">client_id <input id="clientId" size="12" value="payku-front" autocomplete="username"></label>
+  <label class="f">client_secret <input id="clientSecret" type="password" size="14" autocomplete="current-password"></label>
+  <button id="connect">Conectar</button>
+  <span class="pill" id="tokenPill">sin token</span>
+  <label class="f">user_id <input id="user" size="16" value="demo-hackaton"></label>
+  <span class="f" id="threadLabel"></span>
+  <button id="backToUser" hidden title="Volver al thread diario del user_id">usar user_id</button>
+  <span class="grow"></span>
+  <span class="pill" id="health">…</span>
+</header>
+
+<main>
+  <section id="chat">
+    <div id="msgs"><div class="empty" id="empty">Pregúntale algo a tu cuenta Payku.<br>Ej: “¿cuánta plata tengo?”</div></div>
+    <div id="chips"></div>
+    <div id="composer">
+      <textarea id="input" placeholder="Escribe y presiona Enter (Shift+Enter = salto de línea)"></textarea>
+      <div class="row" style="flex-direction:column;align-items:stretch">
+        <button class="primary" id="send">Enviar</button>
+        <label class="f"><input type="checkbox" id="stream" checked> streaming</label>
+      </div>
+    </div>
+  </section>
+
+  <section id="panel">
+    <div class="tabs">
+      <button data-tab="tools" class="on">Tools Payku</button>
+      <button data-tab="endpoints">Endpoints</button>
+      <button data-tab="log">Log</button>
+    </div>
+
+    <div class="pane on" id="tab-tools">
+      <div class="hint">Cada tool del agente tiene su endpoint REST: se ejecuta directo contra el sandbox, <b>sin LLM</b>.
+        Para pagar un link usa la VISA <code>4051 8856 0044 6623</code>, CVV <code>123</code>, cualquier fecha.
+        Si pide RUT: <code>11.111.111-1</code>, clave <code>123</code>.</div>
+      <div id="tools"></div>
+    </div>
+
+    <div class="pane" id="tab-endpoints">
+      <div class="card">
+        <h3>API</h3>
+        <p>Usan el user_id / thread actual del header.</p>
+        <div class="row">
+          <button data-ep="GET /health">GET /health</button>
+          <button data-ep="POST /threads/create">POST /threads/create</button>
+          <button data-ep="GET /threads/list">GET /threads/list</button>
+          <button data-ep="GET /chat/history">GET /chat/history</button>
+          <button data-ep="POST /chat/message">POST /chat/message</button>
+        </div>
+        <div class="row" style="margin-top:8px">
+          <input id="epMsg" class="grow" value="¿Cuánta plata tengo en la wallet?" title="Mensaje para POST /chat/message">
+        </div>
+        <pre id="epOut"></pre>
+      </div>
+      <div class="card">
+        <h3>Thread nuevo en el chat</h3>
+        <p>Crea un thread y el chat pasa a usarlo (en vez del thread diario del user_id).</p>
+        <div class="row"><button id="newThread">Nuevo thread</button><button id="loadHistory">Cargar historial en el chat</button></div>
+      </div>
+      <div class="hint">Swagger completo en <a id="docsLink" target="_blank" rel="noopener">/docs</a>.</div>
+    </div>
+
+    <div class="pane" id="tab-log"><div id="log"></div></div>
+  </section>
+</main>
+
+<script>
+const $ = (s, el = document) => el.querySelector(s);
+const state = { threadId: null };
+const DEMO = [
+  "¿Cuánta plata tengo en la wallet?",
+  "¿Cuánto vendí este mes?",
+  "¿Quién no me ha pagado?",
+  "¿Cuáles fueron mis últimos 5 movimientos?",
+  "¿Cuánto me cobró Payku de comisión esta semana?",
+  "Cóbrale 15.000 a juan@test.cl por el almuerzo",
+];
+const TOOL_LABEL = {
+  saldo_wallet: "Revisando tu saldo", movimientos_wallet: "Revisando tus movimientos",
+  resumen_ventas: "Revisando tus ventas", ver_transaccion: "Buscando la transacción",
+  ver_payout: "Buscando el pago", conciliacion: "Revisando tus liquidaciones", crear_link_cobro: "Creando el link de cobro",
+};
+
+// ── Config ────────────────────────────────────────────────────────────────
+$("#api").value = localStorage.apiBase || (location.protocol.startsWith("http") ? location.origin : "http://localhost:8000");
+$("#user").value = localStorage.userId || $("#user").value;
+$("#api").onchange = () => { localStorage.apiBase = $("#api").value; boot(); };
+$("#user").onchange = () => { localStorage.userId = $("#user").value; };
+const base = () => $("#api").value.replace(/\/+$/, "");
+const api = () => base() + "/api/v1";
+const identity = () => state.threadId ? { thread_id: state.threadId } : { user_id: $("#user").value.trim() || "demo-hackaton" };
+
+function setThread(id) {
+  state.threadId = id;
+  $("#threadLabel").textContent = id ? `thread ${id.slice(0, 8)}…` : "thread diario del user_id";
+  $("#backToUser").hidden = !id;
+}
+$("#backToUser").onclick = () => { setThread(null); clearChat(); };
+
+// ── Auth: OAuth2 client credentials → Bearer de corta vida ─────────────────
+// El token vive solo en memoria; el secreto en sessionStorage (se borra al cerrar la pestaña).
+const auth = { token: null, exp: 0 };
+$("#clientId").value = localStorage.clientId || $("#clientId").value;
+$("#clientSecret").value = sessionStorage.clientSecret || "";
+async function login() {
+  auth.token = null;
+  if (!$("#clientSecret").value) { renderToken("ingresa client_secret y Conectar"); return false; }
+  localStorage.clientId = $("#clientId").value;
+  sessionStorage.clientSecret = $("#clientSecret").value;
+  const t0 = performance.now();
+  const r = await fetch(api() + "/auth/token", {
+    method: "POST",
+    body: new URLSearchParams({ grant_type: "client_credentials", client_id: $("#clientId").value, client_secret: $("#clientSecret").value }),
+  });
+  const data = await r.json().catch(() => ({}));
+  log("POST", "/auth/token", r.status, Math.round(performance.now() - t0));
+  if (!r.ok) { renderToken((data.detail && data.detail.message) || `HTTP ${r.status}`); return false; }
+  auth.token = data.access_token;
+  auth.exp = Date.now() + data.expires_in * 1000;
+  renderToken();
+  return true;
+}
+async function getToken() {
+  // "Recargar": pide uno nuevo si falta o vence en menos de 60 s
+  if (!auth.token || Date.now() > auth.exp - 60000) await login();
+  return auth.token;
+}
+function renderToken(err) {
+  const el = $("#tokenPill");
+  if (err) { el.className = "pill err"; el.textContent = err; return; }
+  if (!auth.token) { el.className = "pill"; el.textContent = "sin token"; return; }
+  const min = Math.max(0, Math.round((auth.exp - Date.now()) / 60000));
+  el.className = "pill ok";
+  el.textContent = `token ok · vence en ${min} min`;
+}
+async function authFetch(url, opts = {}) {
+  const go = async () => {
+    const token = await getToken();
+    if (!token) throw new Error("Sin token: ingresa client_secret y presiona Conectar");
+    return fetch(url, { ...opts, headers: { ...(opts.headers || {}), Authorization: "Bearer " + token } });
+  };
+  let r = await go();
+  if (r.status === 401) { auth.token = null; r = await go(); }  // token expirado/rotado → uno nuevo y reintenta 1 vez
+  return r;
+}
+$("#connect").onclick = () => login();
+$("#clientSecret").addEventListener("keydown", (e) => { if (e.key === "Enter") $("#connect").click(); });
+
+// ── HTTP + log ────────────────────────────────────────────────────────────
+function log(method, path, status, ms) {
+  const d = document.createElement("div");
+  d.innerHTML = `${new Date().toLocaleTimeString()} <b>${method}</b> ${esc(path)} <span class="s${String(status)[0]}">${status || "ERR"}</span> · ${ms}ms`;
+  $("#log").prepend(d);
+}
+async function call(method, path, body) {
+  const t0 = performance.now();
+  try {
+    const r = await authFetch(api() + path, {
+      method,
+      headers: body ? { "Content-Type": "application/json" } : {},
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    const txt = await r.text();
+    let data; try { data = JSON.parse(txt); } catch { data = txt; }
+    const ms = Math.round(performance.now() - t0);
+    log(method, path, r.status, ms);
+    return { ok: r.ok, status: r.status, data, ms };
+  } catch (e) {
+    const ms = Math.round(performance.now() - t0);
+    log(method, path, 0, ms);
+    return { ok: false, status: 0, data: { error: netMsg(e) }, ms };
+  }
+}
+const netMsg = (e) => e instanceof TypeError ? "Sin conexión con la API: " + e.message : e.message;
+const pretty = (x) => typeof x === "string" ? x : JSON.stringify(x, null, 2);
+const errText = (r) => {
+  const d = r.data && r.data.detail;
+  return (d && (d.message ? d.message + (d.details ? ` (${d.details})` : "") : pretty(d))) || (r.data && r.data.error) || `HTTP ${r.status}`;
+};
+
+// ── Render ────────────────────────────────────────────────────────────────
+function esc(s) { return String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
+function md(s) {
+  return esc(s)
+    .replace(/\*\*(.+?)\*\*/g, "<b>$1</b>")
+    .replace(/(https?:\/\/[^\s<)]+)/g, '<a href="$1" target="_blank" rel="noopener">$1</a>')
+    .replace(/\n/g, "<br>");
+}
+function addMsg(role, text, meta) {
+  $("#empty")?.remove();
+  const d = document.createElement("div");
+  d.className = "msg " + role;
+  setMsg(d, text, meta);
+  $("#msgs").append(d);
+  $("#msgs").scrollTop = $("#msgs").scrollHeight;
+  return d;
+}
+function setMsg(d, text, meta, isErr) {
+  d.innerHTML = md(text) + (meta ? `<span class="meta">${esc(meta)}</span>` : "");
+  d.classList.toggle("err", !!isErr);
+  $("#msgs").scrollTop = $("#msgs").scrollHeight;
+}
+function clearChat() { $("#msgs").innerHTML = '<div class="empty" id="empty">Conversación nueva.</div>'; }
+
+// ── Chat ──────────────────────────────────────────────────────────────────
+async function send(text) {
+  text = text.trim();
+  if (!text) return;
+  $("#input").value = "";
+  $("#send").disabled = true;
+  addMsg("user", text);
+  const bubble = addMsg("ai", "…");
+  const body = { message: text, ...identity() };
+  const t0 = performance.now();
+  try {
+    if ($("#stream").checked) await streamTo(bubble, body, t0);
+    else {
+      const r = await call("POST", "/chat/message", body);
+      if (r.ok) setMsg(bubble, r.data.content, `${(r.ms / 1000).toFixed(1)}s`);
+      else setMsg(bubble, "⚠ " + errText(r), null, true);
+    }
+  } finally {
+    $("#send").disabled = false;
+    $("#input").focus();
+  }
+}
+async function streamTo(bubble, body, t0) {
+  let r;
+  try {
+    r = await authFetch(api() + "/chat/stream", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  } catch (e) {
+    log("POST", "/chat/stream", 0, Math.round(performance.now() - t0));
+    return setMsg(bubble, "⚠ " + netMsg(e), null, true);
+  }
+  if (!r.ok) {
+    const txt = await r.text(); let data; try { data = JSON.parse(txt); } catch { data = txt; }
+    log("POST", "/chat/stream", r.status, Math.round(performance.now() - t0));
+    return setMsg(bubble, "⚠ " + errText({ status: r.status, data }), null, true);
+  }
+  const reader = r.body.getReader(), dec = new TextDecoder();
+  let buf = "", acc = "", failed = false, firstMs = null;
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buf += dec.decode(value, { stream: true });
+    let i;
+    while ((i = buf.indexOf("\n\n")) >= 0) {
+      const ev = buf.slice(0, i); buf = buf.slice(i + 2);
+      for (const line of ev.split("\n")) {
+        if (!line.startsWith("data: ")) continue;
+        const c = JSON.parse(line.slice(6));
+        if (c.type === "token") {
+          if (firstMs === null) firstMs = performance.now() - t0;
+          acc += c.content || "";
+          setMsg(bubble, acc);
+        } else if (c.type === "tool") {
+          if (!acc) setMsg(bubble, `⏳ ${TOOL_LABEL[c.content] || "Consultando " + c.content}…`);
+        } else if (c.type === "error") { failed = true; setMsg(bubble, "⚠ " + c.error, null, true); }
+      }
+    }
+  }
+  const ms = Math.round(performance.now() - t0);
+  log("POST", "/chat/stream", r.status, ms);
+  const first = firstMs === null ? "" : `primera palabra ${(firstMs / 1000).toFixed(1)}s · `;
+  if (!failed) setMsg(bubble, acc || "(respuesta vacía)", `${first}total ${(ms / 1000).toFixed(1)}s · stream`);
+}
+$("#send").onclick = () => send($("#input").value);
+$("#input").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send($("#input").value); } });
+for (const q of DEMO) {
+  const b = document.createElement("button");
+  b.textContent = q;
+  b.onclick = () => send(q);
+  $("#chips").append(b);
+}
+
+// ── Endpoints Payku (REST, uno por tool del agente) ───────────────────────
+// f: campo. type: text|number|date|select. in: path|query|body (por defecto: query en GET, body en POST).
+const ESTADOS = ["success", "pending", "rejected", "register"];
+const PAYKU = [
+  { id: "saldo", title: "Saldo de la wallet", method: "GET", path: "/payku/wallet/saldo", fields: [] },
+  { id: "movimientos", title: "Movimientos de la wallet", method: "GET", path: "/payku/wallet/movimientos",
+    fields: [{ name: "cantidad", type: "number", value: 5 }] },
+  { id: "ventas", title: "Resumen de ventas", method: "GET", path: "/payku/ventas",
+    fields: [{ name: "desde", type: "date" }, { name: "hasta", type: "date" }, { name: "estado", type: "select", options: ESTADOS }] },
+  { id: "transaccion", title: "Detalle de una transacción", method: "GET", path: "/payku/transacciones/{id_transaccion}",
+    fields: [{ name: "id_transaccion", in: "path", required: true }] },
+  { id: "payout", title: "Estado de un payout", method: "GET", path: "/payku/payouts/{id_payout}",
+    fields: [{ name: "id_payout", in: "path", required: true }] },
+  { id: "conciliacion", title: "Liquidaciones y comisiones", method: "GET", path: "/payku/conciliacion",
+    fields: [{ name: "desde", type: "date" }, { name: "hasta", type: "date" }] },
+  { id: "cobro", title: "Crear link de cobro", method: "POST", path: "/payku/cobros",
+    fields: [{ name: "email", required: true, value: "juan@test.cl" }, { name: "monto", type: "number", required: true, value: 15000 },
+             { name: "asunto", required: true, value: "Almuerzo (prueba front)" }] },
+];
+function fieldEl(f) {
+  let el;
+  if (f.type === "select") {
+    el = document.createElement("select");
+    el.innerHTML = '<option value="">(cualquiera)</option>' + f.options.map(v => `<option>${esc(v)}</option>`).join("");
+  } else {
+    el = document.createElement("input");
+    el.type = f.type || "text";
+    if (f.value !== undefined) el.value = f.value;
+  }
+  el.name = f.name;
+  const l = document.createElement("label");
+  l.textContent = f.name + (f.required ? " *" : "");
+  l.append(el);
+  return l;
+}
+function buildRequest(ep, card) {
+  let path = ep.path; const query = new URLSearchParams(); const body = {};
+  for (const f of ep.fields) {
+    const v = $(`[name="${f.name}"]`, card).value.trim();
+    if (v === "") continue;
+    const where = f.in || (ep.method === "GET" ? "query" : "body");
+    if (where === "path") path = path.replace(`{${f.name}}`, encodeURIComponent(v));
+    else if (where === "query") query.set(f.name, v);
+    else body[f.name] = f.type === "number" ? Number(v) : v;
+  }
+  if (/\{\w+\}/.test(path)) return { error: "Falta un campo obligatorio de la ruta" };
+  return { path: path + (query.toString() ? "?" + query : ""), body: ep.method === "GET" ? undefined : body };
+}
+function loadTools() {
+  const box = $("#tools");
+  box.innerHTML = "";
+  for (const ep of PAYKU) {
+    const card = document.createElement("div");
+    card.className = "card";
+    card.dataset.ep = ep.id;
+    card.innerHTML = `<h3>${ep.method} /api/v1${esc(ep.path)}</h3><p>${esc(ep.title)}</p>`;
+    if (ep.fields.length) {
+      const fields = document.createElement("div");
+      fields.className = "fields";
+      ep.fields.forEach(f => fields.append(fieldEl(f)));
+      card.append(fields);
+    }
+    const row = document.createElement("div");
+    row.className = "row";
+    row.innerHTML = `<button class="primary">Ejecutar</button><span class="status"></span>`;
+    const out = document.createElement("pre");
+    card.append(row, out);
+    $("button", row).onclick = async () => {
+      const req = buildRequest(ep, card);
+      if (req.error) { $(".status", row).textContent = req.error; return; }
+      $(".status", row).textContent = "ejecutando…";
+      const res = await call(ep.method, req.path, req.body);
+      $(".status", row).textContent = `HTTP ${res.status} · ${res.ms}ms`;
+      out.innerHTML = md(pretty(res.data)).replace(/<br>/g, "\n");
+      // Encadenar: el id del link creado queda listo en "Detalle de una transacción"
+      if (ep.id === "cobro" && res.data && res.data.id) {
+        $('[data-ep="transaccion"] [name="id_transaccion"]').value = res.data.id;
+      }
+    };
+    box.append(card);
+  }
+}
+
+// ── Endpoints ─────────────────────────────────────────────────────────────
+document.querySelectorAll("[data-ep]").forEach(b => b.onclick = async () => {
+  const [method, path] = b.dataset.ep.split(" ");
+  let r;
+  if (path === "/chat/history") r = await call("GET", "/chat/history?" + new URLSearchParams(identity()));
+  else if (path === "/chat/message") r = await call("POST", path, { message: $("#epMsg").value, ...identity() });
+  else if (path === "/threads/create") r = await call("POST", path, {});
+  else r = await call(method, path);
+  $("#epOut").textContent = `HTTP ${r.status} · ${r.ms}ms\n\n` + pretty(r.data);
+});
+$("#newThread").onclick = async () => {
+  const r = await call("POST", "/threads/create", {});
+  if (r.ok) { setThread(r.data.thread_id); clearChat(); }
+  $("#epOut").textContent = `HTTP ${r.status}\n\n` + pretty(r.data);
+};
+$("#loadHistory").onclick = async () => {
+  const r = await call("GET", "/chat/history?" + new URLSearchParams(identity()));
+  $("#epOut").textContent = `HTTP ${r.status}\n\n` + pretty(r.data);
+  if (!r.ok) return;
+  clearChat();
+  for (const m of r.data.messages) if (m.type === "human" || m.type === "ai") addMsg(m.type === "human" ? "user" : "ai", m.content);
+};
+
+// ── Tabs + health ─────────────────────────────────────────────────────────
+document.querySelectorAll(".tabs button").forEach(b => b.onclick = () => {
+  document.querySelectorAll(".tabs button").forEach(x => x.classList.toggle("on", x === b));
+  document.querySelectorAll(".pane").forEach(p => p.classList.toggle("on", p.id === "tab-" + b.dataset.tab));
+});
+async function health() {
+  const el = $("#health");
+  try {
+    const r = await fetch(api() + "/health");
+    const s = (await r.json()).status;
+    el.className = "pill " + (s === "healthy" ? "ok" : "warn");
+    el.textContent = s === "healthy" ? "API lista" : "agente iniciando…";
+  } catch {
+    el.className = "pill err";
+    el.textContent = "API sin conexión";
+  }
+}
+function boot() {
+  $("#docsLink").href = base() + "/docs";
+  health();
+  loadTools();
+}
+setThread(null);
+boot();
+setInterval(() => { health(); renderToken(); }, 5000);
+</script>
+</body>
+</html>
