@@ -27,10 +27,11 @@ from app.services.agent.llm_HACKATON import build_llm
 from app.services.acciones_HACKATON import proponer_cobro
 from app.services.agent.payku_HACKATON import TOOLS as PAYKU_TOOLS, hoy, warmup as payku_warmup
 from app.services.agent.prompts_HACKATON import build_payku_prompt
+from app.services.agent.sdpay_HACKATON import FUNCIONES_AGENTE as SDPAY_FUNCIONES
 
 
 # Cobros: el agente solo propone (tarjeta); crear_link_cobro queda fuera de sus tools.
-TOOLS = [t for t in PAYKU_TOOLS if t.name != "crear_link_cobro"] + [tool(proponer_cobro)]
+TOOLS = [t for t in PAYKU_TOOLS if t.name != "crear_link_cobro"] + [tool(proponer_cobro)] + [tool(f) for f in SDPAY_FUNCIONES]
 
 
 class _PostgresSaver(PostgresSaver):
